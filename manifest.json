@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.ydoro.flectar-mail-theme",
+  "name": "Flectar Mail Theme",
+  "version": "0.1.0",
+  "author": "ydoro",
+  "license": "MIT",
+  "description": "Omarchy theme colors in Flectar Mail",
+  "kinds": ["service"],
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}
