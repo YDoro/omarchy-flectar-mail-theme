@@ -66,7 +66,7 @@ plugin picks the least disruptive way:
 If Flectar does not close within 20 seconds, it is left running and a notification tells you to
 close it and open it again yourself.
 
-## Requirements
+## Dependencies
 
 - Omarchy with the shell plugin system, running Hyprland under `uwsm` (both Omarchy defaults).
 - Python 3. The plugin uses only the standard library, including `sqlite3`.
@@ -162,11 +162,12 @@ omarchy plugin validate .
 /usr/lib/qt6/bin/qmllint -I /usr/share/omarchy/shell Service.qml
 ```
 
-To try local changes, link the folder into your plugins and enable it. Saved changes reload by
-themselves:
+Work in a clone inside your plugins folder, so the shell runs what you edit and saved changes reload
+by themselves. Clone it there rather than linking it: `omarchy plugin validate` refuses a plugin
+folder that is a symlink.
 
 ```bash
-ln -s "$PWD" ~/.config/omarchy/plugins/io.github.ydoro.flectar-mail-theme
+git clone https://github.com/YDoro/omarchy-flectar-mail-theme ~/.config/omarchy/plugins/io.github.ydoro.flectar-mail-theme
 omarchy-shell shell rescanPlugins
 omarchy plugin enable io.github.ydoro.flectar-mail-theme
 ```
