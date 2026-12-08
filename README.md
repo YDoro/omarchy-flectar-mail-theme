@@ -105,6 +105,10 @@ python3 -I -B "$plugin/flectar_theme.py" restart
   if you set it), the `settings` row of the `app_settings` table. Only two keys change:
   `themePreset` becomes `custom`, and `customTheme` gets the theme's colors. Every other setting is
   left as it is. The write is a single transaction, so it is safe while Flectar is running.
+- **A backup of your previous palette:** before its first change, the plugin saves Flectar's own
+  `themePreset` and `customTheme` to `~/.local/state/flectar-mail-theme/previous-theme.json` (under
+  `$XDG_STATE_HOME` if you set it). Later theme switches never overwrite it, and if it cannot be
+  saved the plugin changes nothing. See [Remove](#remove) to put it back.
 - **Runtime files:** `flectar-mail-theme.lock` and `flectar-mail-theme.notification` in
   `$XDG_RUNTIME_DIR`. They keep two restarts from running at once and let a new notification
   replace the previous one. They are cleared when you log out.
@@ -113,12 +117,21 @@ The plugin changes no other files, needs no extra permissions and makes no netwo
 
 ## Remove
 
+Disable the plugin, put back the palette you had before it, then remove it:
+
 ```bash
+plugin=~/.config/omarchy/plugins/io.github.ydoro.flectar-mail-theme
+omarchy plugin disable io.github.ydoro.flectar-mail-theme
+python3 -I -B "$plugin/flectar_theme.py" restore
 omarchy plugin remove io.github.ydoro.flectar-mail-theme
 ```
 
-Then pick a palette again in Flectar's Settings > Appearance. The plugin does not remember the one
-you had before, so Flectar keeps the last theme's colors until you do.
+`restore` writes back the preset and Custom palette Flectar had before the plugin's first change,
+then deletes the backup. Restart Flectar to see them. Disable the plugin first: while it is enabled,
+it paints the Omarchy theme over them again at the next theme switch.
+
+If you already removed the plugin, the backup is still in `~/.local/state/flectar-mail-theme/`:
+install the plugin again, disable it, and run `restore`.
 
 ## Troubleshooting
 

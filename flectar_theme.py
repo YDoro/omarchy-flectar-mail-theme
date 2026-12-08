@@ -17,6 +17,9 @@ COLORS = Path.home() / ".local/state/omarchy/current/theme/colors.toml"
 # Flectar keeps its settings in its main database (dirs::data_dir()/flectar-mail).
 DATABASE = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "flectar-mail/flectar-mail.db"
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+# Outside the plugin folder, so removing the plugin does not take the user's old palette with it.
+BACKUP = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "flectar-mail-theme/previous-theme.json"
+BACKUP_KEYS = ("themePreset", "customTheme")
 LOCK_NAME = "flectar-mail-theme.lock"
 NOTIFICATION_ID_NAME = "flectar-mail-theme.notification"
 PROCESS = "flectar-mail"
@@ -59,7 +62,17 @@ def build_custom_theme(colors: dict[str, str]) -> dict[str, str]:
     return theme
 
 
-def write_theme(colors: dict[str, str], database: Path) -> bool:
+def save_backup(settings: dict, backup: Path) -> None:
+    """Keep the palette choice Flectar had before the plugin's first write; later writes keep it."""
+    if backup.exists():
+        return
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    partial = backup.with_suffix(".tmp")
+    partial.write_text(json.dumps({key: settings[key] for key in BACKUP_KEYS if key in settings}))
+    partial.replace(backup)  # all or nothing: a half-written backup would restore garbage
+
+
+def write_theme(colors: dict[str, str], database: Path, backup: Path) -> bool:
     """Select Flectar's custom palette with these colors; True only when something changed."""
     theme = build_custom_theme(colors)
     # mode=rw never creates a database; isolation_level=None leaves the transaction to us.
@@ -73,6 +86,7 @@ def write_theme(colors: dict[str, str], database: Path) -> bool:
         settings = json.loads(row[0])
         if settings.get("themePreset") == "custom" and settings.get("customTheme") == theme:
             return False
+        save_backup(settings, backup)  # raises before anything is overwritten
         # json_set touches only these two keys and keeps every other setting as it is.
         conn.execute(
             "UPDATE app_settings SET value = json_set(value, '$.themePreset', 'custom', '$.customTheme', json(?))"
@@ -83,6 +97,29 @@ def write_theme(colors: dict[str, str], database: Path) -> bool:
         return True
     finally:
         conn.close()  # rolls back anything not committed
+
+
+def restore_theme(database: Path, backup: Path) -> None:
+    """Put back the palette choice saved before the plugin's first write, then drop the backup."""
+    saved = json.loads(backup.read_text())
+    if not isinstance(saved, dict):
+        raise ValueError(f"backup is not a JSON object: {backup}")
+    conn = sqlite3.connect(database.as_uri() + "?mode=rw", uri=True, timeout=10, isolation_level=None)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM app_settings WHERE key = 'settings'").fetchone() is None:
+            raise ValueError("Flectar Mail has no saved settings to restore into")
+        for key in BACKUP_KEYS:
+            if key in saved:
+                conn.execute("UPDATE app_settings SET value = json_set(value, ?, json(?)) WHERE key = 'settings'",
+                             (f"$.{key}", json.dumps(saved[key])))
+            else:  # Flectar had no value of its own: back to its default
+                conn.execute("UPDATE app_settings SET value = json_remove(value, ?) WHERE key = 'settings'",
+                             (f"$.{key}",))
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    backup.unlink()  # only after the commit, so a failed restore keeps the backup
 
 
 def flectar_pids() -> list[int]:
@@ -157,7 +194,7 @@ def apply(notify_user: bool = True) -> int:
     if not DATABASE.is_file():
         return 0  # Flectar Mail is not installed or was never opened
     try:
-        changed = write_theme(read_colors(COLORS), DATABASE)
+        changed = write_theme(read_colors(COLORS), DATABASE, BACKUP)
     except (ValueError, OSError, sqlite3.Error) as error:
         print(f"flectar_theme: {error}", file=sys.stderr)
         return 1
@@ -170,14 +207,30 @@ def apply(notify_user: bool = True) -> int:
     return 0
 
 
+def restore() -> int:
+    if not BACKUP.is_file():
+        print(f"flectar_theme: nothing to restore, no backup at {BACKUP}", file=sys.stderr)
+        return 1
+    try:
+        restore_theme(DATABASE, BACKUP)
+    except (ValueError, OSError, sqlite3.Error) as error:
+        print(f"flectar_theme: {error}", file=sys.stderr)
+        return 1
+    print("Restored Flectar Mail's previous palette. Restart Flectar Mail to see it.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("apply").add_argument("--no-notify", action="store_true")
     commands.add_parser("restart")
+    commands.add_parser("restore")
     args = parser.parse_args(argv)
     if args.command == "restart":
         return restart()
+    if args.command == "restore":
+        return restore()
     return apply(notify_user=not args.no_notify)
 
 

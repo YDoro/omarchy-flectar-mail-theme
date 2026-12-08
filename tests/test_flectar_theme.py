@@ -24,6 +24,7 @@ class TmpCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = Path(tmp.name) / "flectar mail.db"  # a space checks the URI quoting
+        self.backup = Path(tmp.name) / "state/previous-theme.json"
 
     def make_db(self, settings=SETTINGS):
         with sqlite3.connect(self.db) as conn:
@@ -61,7 +62,7 @@ class BuildTest(unittest.TestCase):
 class WriteTest(TmpCase):
     def test_selects_custom_palette_and_keeps_other_settings(self):
         self.make_db()
-        self.assertTrue(ft.write_theme(COLORS, self.db))
+        self.assertTrue(ft.write_theme(COLORS, self.db, self.backup))
         settings = self.settings()
         self.assertEqual(settings["themePreset"], "custom")
         self.assertEqual(settings["customTheme"], ft.build_custom_theme(COLORS))
@@ -70,21 +71,59 @@ class WriteTest(TmpCase):
 
     def test_second_write_changes_nothing(self):
         self.make_db()
-        ft.write_theme(COLORS, self.db)
-        self.assertFalse(ft.write_theme(COLORS, self.db))
+        ft.write_theme(COLORS, self.db, self.backup)
+        self.assertFalse(ft.write_theme(COLORS, self.db, self.backup))
 
     def test_no_settings_row_is_an_error_and_writes_nothing(self):
         self.make_db(settings=None)
         with self.assertRaises(ValueError):
-            ft.write_theme(COLORS, self.db)
+            ft.write_theme(COLORS, self.db, self.backup)
         conn = sqlite3.connect(self.db)
         self.assertEqual(conn.execute("SELECT count(*) FROM app_settings").fetchone()[0], 0)
         conn.close()
+
+    def test_backup_keeps_the_palette_from_before_the_first_write(self):
+        self.make_db()
+        ft.write_theme(COLORS, self.db, self.backup)
+        ft.write_theme({**COLORS, "accent": "#111111"}, self.db, self.backup)
+        self.assertEqual(json.loads(self.backup.read_text()),
+                         {"themePreset": "teal", "customTheme": {"lightPrimary": "#0969DA"}})
+
+    def test_no_backup_means_no_overwrite(self):
+        self.make_db()
+        self.backup.parent.write_text("")  # a file where the backup folder should be
+        with self.assertRaises(OSError):
+            ft.write_theme(COLORS, self.db, self.backup)
+        self.assertEqual(self.settings(), SETTINGS)
+
+
+class RestoreTest(TmpCase):
+    def test_puts_back_the_previous_palette_and_drops_the_backup(self):
+        # The second case had no palette of its own: restore must remove the plugin's keys.
+        for original in (SETTINGS, {"theme": "system"}):
+            with self.subTest(original=original):
+                self.db.unlink(missing_ok=True)
+                self.make_db(original)
+                ft.write_theme(COLORS, self.db, self.backup)
+                ft.restore_theme(self.db, self.backup)
+                self.assertEqual(self.settings(), original)
+                self.assertFalse(self.backup.exists())
+
+    def test_keeps_the_backup_when_there_is_nothing_to_restore_into(self):
+        self.make_db()
+        ft.write_theme(COLORS, self.db, self.backup)
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("DELETE FROM app_settings")
+        conn.close()
+        with self.assertRaises(ValueError):
+            ft.restore_theme(self.db, self.backup)
+        self.assertTrue(self.backup.exists())
 
 
 class ApplyTest(TmpCase):
     def run_apply(self, pids, window):
         with mock.patch.object(ft, "DATABASE", self.db), \
+             mock.patch.object(ft, "BACKUP", self.backup), \
              mock.patch.object(ft, "read_colors", return_value=COLORS), \
              mock.patch.object(ft, "flectar_pids", return_value=pids), \
              mock.patch.object(ft, "has_window", return_value=window), \
